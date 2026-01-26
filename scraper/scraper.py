@@ -43,7 +43,7 @@ def main():
         # 2. Recherche
         try:
             search_box = driver.find_element(By.NAME, "q")
-            search_box.send_keys("Bars Nantes")
+            search_box.send_keys("DJ Mayenne")
             search_box.send_keys(Keys.ENTER)
             print("✅ Recherche lancée.")
             time.sleep(4)
@@ -125,9 +125,9 @@ def main():
             cols = ["name", "phone", "website", "is_instagram", "url"]
             df = df[cols]
 
-            df.to_csv("bars_nantes_complet.csv", index=False, encoding="utf-8-sig")
+            df.to_csv("dj_mayenne_complet.csv", index=False, encoding="utf-8-sig")
             print("------------------------------------------------")
-            print(f"🎉 Terminé ! Fichier 'bars_nantes_complet.csv' généré.")
+            print(f"🎉 Terminé ! Fichier 'dj_mayenne_complet.csv' généré.")
             print("------------------------------------------------")
 
     except Exception as e:
