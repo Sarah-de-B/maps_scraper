@@ -46,11 +46,12 @@ def fetch_data_gouv(company_name):
 
                 # 1. Vérification du Code Postal (IDF)
                 cp = str(company.get("siege", {}).get("code_postal", ""))
-                if not cp.startswith(IDF_ZIP_CODES):
+                date_creation = company.get("date_creation", "N/A")
+
+                if not cp.startswith(IDF_ZIP_CODES) or date_creation == "N/A" or date_creation < "2024-01-01":
                     return None
 
                 # 2. Récupération Date & CEO
-                date_creation = company.get("date_creation", "N/A")
                 dirigeants = company.get("dirigeants", [])
                 ceo_name = "Non renseigné"
 
@@ -80,12 +81,45 @@ def main():
     try:
         driver.get(TARGET_URL)
 
-        print("⏳ Attente de 10s pour charger le DOM de l'incubateur...")
-        time.sleep(10) # Tu peux scroll manuellement ici si le site est en "lazy loading"
+        print("⏳ Attente de chargement initial...")
+        time.sleep(5)
 
-        print("🔎 Extraction avancée des données (Nom, Catégorie, Web)...")
+        print("🔄 Clic sur le bouton de tri 'Promo' pour afficher les plus récentes...")
+        try:
+            # On cible le bouton grâce à son attribut exclusif Finsweet vu sur ton image
+            sort_button = driver.find_element(By.CSS_SELECTOR, 'a[fs-cmssort-field="annee"]')
 
-        # 🎯 ON CIBLE LE CONTENEUR GLOBAL DE CHAQUE STARTUP (basé sur ton screenshot)
+            # On utilise Javascript pour cliquer (ça évite les bugs si un menu superpose le bouton)
+            driver.execute_script("arguments[0].click();", sort_button)
+
+            # On laisse 4 grosses secondes à la page pour réorganiser toutes les cartes
+            time.sleep(4)
+        except Exception as e:
+            print(f"⚠️ Impossible de cliquer sur le tri : {e}")
+        # =========================================
+
+        # =========================================
+        # 📜 LE SCROLL AUTOMATIQUE (Conservé comme tu l'as demandé)
+        # =========================================
+        print("📜 Descente sur la page...")
+        for _ in range(4): # Tu peux ajuster le nombre de scrolls
+            driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+            time.sleep(2)
+        # =========================================
+
+        print("🔎 Extraction avancée des données...")
+
+        # =========================================
+        # 📜 LE NOUVEAU FIX : LE SCROLL AUTOMATIQUE
+        # =========================================
+        print("📜 Descente sur la page pour charger les promos 2025/2026...")
+        for _ in range(6): # On scroll 6 fois vers le bas
+            driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+            time.sleep(2) # On attend que les nouvelles cartes apparaissent
+        # =========================================
+
+        print("🔎 Extraction avancée des données...")
+
         cards = driver.find_elements(By.CSS_SELECTOR, 'div[role="listitem"]')
 
         for card in cards:
@@ -100,7 +134,20 @@ def main():
                 if not company_name or company_name in unique_companies:
                     continue
 
-                # 2. Extraction de la Catégorie (la première non-cachée)
+                # 🛑 EARLY FILTER (Filtre visuel sur Agoranov)
+                date_elems = card.find_elements(By.CSS_SELECTOR, "div.div-date")
+                promo_text = " ".join([
+                    elem.get_attribute("textContent").strip()
+                    for elem in date_elems
+                    if elem.get_attribute("textContent")
+                ])
+
+                if "2025" not in promo_text and "2026" not in promo_text:
+                    # On affiche ce qu'on ignore pour être sûr que le bot travaille !
+                    print(f"⏭️ Ignoré (Trop vieux) : {company_name} - Promo lue : {promo_text}")
+                    continue
+
+                # 2. Extraction de la Catégorie
                 try:
                     cat_elem = card.find_element(By.CSS_SELECTOR, "div.categorie:not(.hide)")
                     category = cat_elem.text.strip()
@@ -114,7 +161,21 @@ def main():
                 except:
                     website_url = "Pas de site"
 
-                print(f"🔍 Analyse de : {company_name} [{category}]...")
+                # 💰 NOUVEAU : Extraction des Fonds Levés
+                # =========================================
+                try:
+                    # On cible l'attribut infaillible de Finsweet
+                    fonds_elem = card.find_element(By.CSS_SELECTOR, 'div[fs-cmssort-field="fonds"]')
+                    fonds_leves = fonds_elem.get_attribute("textContent").strip()
+
+                    # Si l'élément est trouvé mais qu'il est vide
+                    if not fonds_leves:
+                        fonds_leves = "N/A"
+                except:
+                    fonds_leves = "N/A"
+                # =========================================
+
+                print(f"🔍 Cible Potentielle : {company_name} [{category}] - Levée : {fonds_leves}...")
 
                 # --- INTERROGATION DE L'API PUBLIQUE ---
                 api_result = fetch_data_gouv(company_name)
@@ -123,23 +184,20 @@ def main():
                     print(f"✅ MATCH IDF AMORÇAGE : {company_name} (Secteur: {category})")
                     unique_companies.add(company_name)
 
-                    # On fusionne les données scrappées et les données API
+                    # On ajoute TOUTES nos datas enrichies au dictionnaire final
                     api_result["Catégorie"] = category
                     api_result["Site_Web"] = website_url
+                    api_result["Fonds_Levés"] = fonds_leves  # 👈 On n'oublie pas de l'ajouter ici pour le CSV !
 
                     leads_session.append(api_result)
-
-                    # Sauvegarde intermédiaire
                     save_data(leads_session)
                     leads_session = []
                 else:
-                    print(f"❌ Rejeté (Hors IDF ou introuvable) : {company_name}")
+                    print(f"❌ Rejeté par l'API (Hors IDF ou introuvable) : {company_name}")
 
-                # Pause anti-ban API
                 time.sleep(0.5)
 
             except Exception as e:
-                # Si une carte plante (ex: pas de balise H3), on passe à la suivante
                 continue
 
     except Exception as e:
@@ -147,6 +205,5 @@ def main():
     finally:
         print(f"🏁 Fini. {len(unique_companies)} pépites d'amorçage extraites avec succès.")
         driver.quit()
-
 if __name__ == "__main__":
     main()
